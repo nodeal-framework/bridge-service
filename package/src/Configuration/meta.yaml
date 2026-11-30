@@ -1,0 +1,17 @@
+ClassName: Configuration
+Attributes:
+  Batching: true
+  CompactIds: true
+  Debug: false
+  DeepValidation: false
+  FlushOnCall: false
+  MaxBytesPerSecond: 0
+  MaxCallsPerSecond: 0
+  MaxDepth: 0
+  MaxInFlight: 0
+  MaxNodes: 0
+  MaxPendingCalls: 64
+  MaxReliableBytes: 16384
+  MaxStrikes: 0
+  Seal: true
+  Timeout: 10

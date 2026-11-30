@@ -1,59 +1,151 @@
 --!native
 --!optimize 2
 
--- A named channel: three endpoints (reliable, unreliable, call) behind the former Network API.
-return function(Transport: any, Bufferize: any)
-	local Channel = {}
-	Channel.__index = Channel
+--[[
+    © 2026 Nodeal Official Package. All rights reserved.
 
-	local Send, Call, Listen = Transport.Send, Transport.Call, Transport.Listen
+    This source code is open-source and free for modification and use in your projects.
+    However, you may not sell, sublicense, or distribute this framework (or 
+    any rebranded version of it) as a standalone product.
 
-	function Channel.new(Name: string)
-		return setmetatable({
-			Name = Name,
-			Event = Transport.Register(Name .. "#E", true, false),
-			Stream = Transport.Register(Name .. "#U", false, false),
-			Request = Transport.Register(Name .. "#I", true, true),
-		}, Channel)
-	end
+    Any public use or redistribution of this module requires this header 
+    to remain intact in the source code. For the complete license terms, 
+    please visit: https://www.nodeal.dev/license
+]]
 
-	-- On the server the first argument is the target: a Player or a list of them.
-	function Channel:Fire(...: any): ()
-		Send(self.Event, ...)
-	end
+local __=_G()
 
-	-- Unreliable: may be lost or arrive late, never resent.
-	function Channel:Emit(...: any): ()
-		Send(self.Stream, ...)
-	end
+--// Native globals //--
 
-	-- Yields for the answer; nil when the other side fails or takes too long.
-	function Channel:Invoke(...: any): ...any
-		return Call(self.Request, ...)
-	end
+local setmetatable = setmetatable
 
-	function Channel:OnEvent(Callback: (...any) -> ()): ()
-		Listen(self.Event, Callback)
-	end
+--// Services //--
 
-	function Channel:OnEmit(Callback: (...any) -> ()): ()
-		Listen(self.Stream, Callback)
-	end
+local BufferizeService = game:GetService("BufferizeService")
 
-	function Channel:OnInvoke(Callback: (...any) -> ...any): ()
-		Listen(self.Request, Callback)
-	end
+--// Modules //--
 
-	-- Types the arguments (a schema or a BufferDescriptor); nil goes back to dynamic.
-	function Channel:SetInterface(Interface: any?, ...: any): ()
-		local Args = Transport.Dynamic
+local Transport = require(script.Parent.BridgeTransport)
 
-		if Interface then
-			Args = if Interface.schemas then Interface else Bufferize.new(Interface, ...)
-		end
+--// Types //--
 
-		self.Event.Args, self.Stream.Args, self.Request.Args = Args, Args, Args
-	end
+export type Channel = {
+	Name: string,
+	Event: any,
+	Stream: any,
+	Request: any,
+	Fire: (self: Channel, ...any) -> (),
+	Emit: (self: Channel, ...any) -> (),
+	Invoke: (self: Channel, ...any) -> ...any,
+	OnEvent: (self: Channel, Callback: (Header: any, ...any) -> ()) -> (),
+	OnEmit: (self: Channel, Callback: (Header: any, ...any) -> ()) -> (),
+	OnInvoke: (self: Channel, Callback: (Header: any, ...any) -> ...any) -> (),
+	SetInterface: (self: Channel, Interface: any?, ...any) -> (),
+}
 
-	return Channel
+--// Module //--
+
+local Channel = {}
+Channel.__index = Channel
+
+--[=[
+	Builds a channel around three endpoints the service already registered.
+
+	@param Name The channel name.
+	@param Event The reliable one-way endpoint.
+	@param Stream The unreliable one-way endpoint.
+	@param Request The request endpoint.
+	@return The channel.
+]=]
+function Channel.new(Name: string, Event: any, Stream: any, Request: any): Channel
+	return setmetatable({
+		Name = Name,
+		Event = Event,
+		Stream = Stream,
+		Request = Request,
+	}, Channel)
 end
+
+--[=[
+	Fires a reliable one-way event. On the server the first value is the target.
+
+	@param ... The target and values, or just the values on the client.
+]=]
+function Channel:Fire(...: any): ()
+	Transport.send(self.Event, ...)
+end
+
+--[=[
+	Emits an unreliable one-way event. On the server the first value is the target.
+
+	@param ... The target and values, or just the values on the client.
+]=]
+function Channel:Emit(...: any): ()
+	Transport.send(self.Stream, ...)
+end
+
+--[=[
+	Invokes the other side and waits for its answer. On the server the first value is
+	the target.
+
+	@param ... The target and values, or just the values on the client.
+	@yields
+	@return The handler results, or nil on failure or timeout.
+]=]
+function Channel:Invoke(...: any): ...any
+	return Transport.call(self.Request, ...)
+end
+
+--[=[
+	Listens to the reliable one-way endpoint.
+
+	@param Callback The handler.
+]=]
+function Channel:OnEvent(Callback: (Header: any, ...any) -> ()): ()
+	Transport.listen(self.Event, Callback, true)
+end
+
+--[=[
+	Listens to the unreliable one-way endpoint.
+
+	@param Callback The handler.
+]=]
+function Channel:OnEmit(Callback: (Header: any, ...any) -> ()): ()
+	Transport.listen(self.Stream, Callback, true)
+end
+
+--[=[
+	Listens to the request endpoint.
+
+	@param Callback The handler.
+]=]
+function Channel:OnInvoke(Callback: (Header: any, ...any) -> ...any): ()
+	Transport.listen(self.Request, Callback, true)
+end
+
+--[=[
+	Types the arguments of all three endpoints. A schema or a BufferDescriptor is
+	accepted; nil returns to dynamic encoding.
+
+	@param Interface The schema, or nil.
+	@param ... Extra arguments for BufferizeService.new.
+]=]
+function Channel:SetInterface(Interface: any?, ...: any): ()
+	local Args = Transport.DYNAMIC
+
+	if Interface then
+		Args = if Interface.schemas then Interface else BufferizeService.new(Interface, ...)
+	end
+
+	self.Args = Args
+
+	if not Transport.CanRewrite then
+		warn(`[Bridge] channel '{self.Name}': the interface changed after the handshake; both sides must agree`)
+	end
+
+	Transport.applyPolicy(self.Event, { Args = Args })
+	Transport.applyPolicy(self.Stream, { Args = Args })
+	Transport.applyPolicy(self.Request, { Args = Args })
+end
+
+return __(Channel)
